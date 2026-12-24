@@ -5,11 +5,25 @@ Check a 13-digit Thai Tax ID against the Revenue Department's public web service
 - **VAT Service**: is the Tax ID VAT-registered? Returns registered name, branch and address.
 - **TIN Service**: does the Tax ID exist at all?
 
+And against the Department of Business Development's [open data API](https://opendata.dbd.go.th/en/dataset/dataset_11_03): is it a registered company?
+
 Spec: https://www.rd.go.th/42535.html (public login `anonymous` / `anonymous`).
 
 **Live page:** https://johmphot.github.io/rd-tax-id-checker/
 
-## What's new (v1.3.0)
+## What's new (v1.5.0)
+
+- New choice **Is it a registered company?**: looks the number up in the Department of Business Development (DBD) open API and shows the Thai and English name, type, status, registration date, capital and head office address.
+- When the VAT check finds nothing, the page now asks DBD too, so a company that is not VAT-registered still shows its name and address.
+- DBD gives the head office only, with no postal code. The page calls DBD straight from your browser, so no Worker redeploy is needed for this.
+
+## v1.4.0
+
+- New choice **List all branches**: shows the head office and every branch RD has for the Tax ID, with address, sorted by branch number. Filter by number, province, district or street; 100 rows at a time; **Download CSV**. A big chain can take 20 seconds or more (CP ALL has 16,000+ branches).
+- New Advanced mode example: a branch list.
+- The Worker and the local relay accept `svc=branches` (RD's `ServiceArr` with one Tax ID). **Redeploy the Worker** (`cd worker && npx wrangler deploy`) for it to work on the hosted page.
+
+## v1.3.0
 
 - **Branch number** box (optional, VAT service only): leave empty for the head office, enter 1 for branch 00001, and so on. The Revenue Department returns that branch's own address.
 - The page warns if RD returns a different branch than the one asked for, and says "No branch 0000N for this Tax ID" when the branch does not exist.

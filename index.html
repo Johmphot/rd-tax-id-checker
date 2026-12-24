@@ -81,6 +81,13 @@ dd.mono { font-family: var(--font-mono); font-size: .9rem; font-variant-numeric:
 .err { color: var(--bad); font-size: .88rem; margin-top: 8px; }
 pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 12px; overflow-x: auto; font-family: var(--font-mono); font-size: .76rem; line-height: 1.5; }
 .endpoint { font-family: var(--font-mono); font-size: .76rem; color: var(--muted); word-break: break-all; margin: 0 0 8px; }
+.brtools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0 10px; }
+.brtools input { flex: 1 1 14rem; width: auto; }
+.brlist { display: flex; flex-direction: column; }
+.brlist > div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.brlist .no { font-family: var(--font-mono); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.brlist .ad { overflow-wrap: anywhere; }
+@media (max-width: 440px) { .brlist > div { grid-template-columns: minmax(0, 1fr); } }
 .adv { display: flex; flex-direction: column; gap: 16px; }
 .ver { color: var(--muted); font-size: .78rem; font-family: var(--font-mono); text-align: center; }
 </style>
@@ -91,7 +98,7 @@ pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 12px; 
   <div class="head">
     <div>
       <h1>RD Tax ID Checker</h1>
-      <p class="sub">Look up a Thai Tax ID at the Revenue Department.</p>
+      <p class="sub">Look up a Thai Tax ID at the Revenue Department and the Department of Business Development.</p>
     </div>
     <label class="switch" for="adv"><input type="checkbox" id="adv"> Advanced mode</label>
   </div>
@@ -108,6 +115,8 @@ pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 12px; 
       <div class="choices">
         <label class="opt"><input type="radio" name="svc" value="vat" checked><span><b>Is it VAT-registered?</b><small>Registered name, branch and address. Use this to confirm a Company.</small></span></label>
         <label class="opt"><input type="radio" name="svc" value="tin"><span><b>Does the Tax ID exist?</b><small>Only whether the number is on file, VAT-registered or not.</small></span></label>
+        <label class="opt"><input type="radio" name="svc" value="branches"><span><b>List all branches</b><small>Every branch number RD has for this Tax ID, with address. A big chain can take 20 seconds or more.</small></span></label>
+        <label class="opt"><input type="radio" name="svc" value="dbd"><span><b>Is it a registered company?</b><small>DBD company record: name in Thai and English, status, capital and head office address.</small></span></label>
       </div>
     </fieldset>
 
@@ -130,7 +139,7 @@ pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 12px; 
 
   <div class="adv" id="advBox" hidden>
     <div class="panel">
-      <h2>Request sent to RD</h2>
+      <h2 id="reqTitle">Request sent to RD</h2>
       <p class="endpoint" id="endpoint"></p>
       <pre id="xml" tabindex="0"></pre>
       <div class="actions">
@@ -138,18 +147,21 @@ pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 12px; 
         <button class="btn" id="copyXml" type="button">Copy XML only</button>
       </div>
       <p class="hint" id="copyMsg" aria-live="polite"></p>
-      <p class="hint">Login is <code>anonymous</code> / <code>anonymous</code>. Calls go through this page's relay, which allows 3 checks per second.</p>
+      <p class="hint" id="rdNote">Login is <code>anonymous</code> / <code>anonymous</code>. Calls go through this page's relay, which allows 3 checks per second.</p>
+      <p class="hint" id="dbdNote" hidden>DBD's open API needs no key. This page calls it straight from your browser.</p>
     </div>
 
     <div class="panel">
-      <h2>Reply from RD</h2>
-      <label class="field" for="reply">Raw SOAP reply. Paste one here to read it without calling RD.</label>
-      <textarea id="reply" spellcheck="false" placeholder="Paste the XML reply here"></textarea>
+      <h2>Reply</h2>
+      <label class="field" for="reply">Raw reply (RD XML or DBD JSON). Paste one here to read it without calling.</label>
+      <textarea id="reply" spellcheck="false" placeholder="Paste the XML or JSON reply here"></textarea>
       <div class="actions">
         <button class="btn" id="exVat" type="button">Example: registered</button>
         <button class="btn" id="exBranch" type="button">Example: branch office</button>
         <button class="btn" id="exNone" type="button">Example: not found</button>
         <button class="btn" id="exTin" type="button">Example: TIN exists</button>
+        <button class="btn" id="exList" type="button">Example: branch list</button>
+        <button class="btn" id="exDbd" type="button">Example: DBD company</button>
         <button class="btn" id="clear" type="button">Clear</button>
       </div>
     </div>
@@ -158,12 +170,14 @@ pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 12px; 
 </div>
 
 <script>
-const APP_VERSION = "1.3.0";
+const APP_VERSION = "1.5.0";
 // "" = same host (local relay). On GitHub Pages, config.js sets window.RD_API_BASE to the Worker's address.
 const API_BASE = (window.RD_API_BASE || "").replace(/\/$/, "");
 const ENDPOINTS = {
   vat: "https://rdws.rd.go.th/serviceRD3/vatserviceRD3.asmx",
-  tin: "https://rdws.rd.go.th/serviceRD3/checktinpinservice.asmx"
+  tin: "https://rdws.rd.go.th/serviceRD3/checktinpinservice.asmx",
+  branches: "https://rdws.rd.go.th/serviceRD3/vatserviceRD3.asmx",
+  dbd: "https://openapi.dbd.go.th/api/v1/juristic_person/"
 };
 const $ = id => document.getElementById(id);
 const svc = () => document.querySelector('input[name="svc"]:checked').value;
@@ -171,6 +185,14 @@ const svc = () => document.querySelector('input[name="svc"]:checked').value;
 const branchVal = () => svc() !== "vat" ? "" : $("branch").value.replace(/\D/g, "").slice(0, 5).replace(/^0+(?=\d)/, "");
 let source = "example"; // example | live | pasted
 let askedBranch = "";   // branch requested by the last live check
+let bigReply = "";      // a long branch list is kept here, not in the text box
+let branchRows = [];    // parsed rows of the last branch list
+let dbdAfter = "";      // DBD's answer (HTML), shown under a VAT "not found"
+const replyText = () => bigReply || $("reply").value.trim();
+function setReply(text) {
+  if (text.length > 300000) { bigReply = text; $("reply").value = text.slice(0, 20000) + "\n… (" + (text.length / 1048576).toFixed(1) + " MB reply, only the start is shown here)"; }
+  else { bigReply = ""; $("reply").value = text; }
+}
 
 function digits(s) { return s.replace(/\D/g, "").slice(0, 13); }
 function group(d) { // 1-4-5-2-1
@@ -186,6 +208,7 @@ function checkDigitOk(d) {
 
 function buildXml(kind, tin, branch) {
   const t = tin || "0000000000000";
+  if (kind === "dbd") return "GET " + ENDPOINTS.dbd + t;
   if (kind === "tin") return `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:chec="https://rdws.rd.go.th/serviceRD3/checktinpinservice">
   <soap:Header/>
   <soap:Body>
@@ -194,6 +217,18 @@ function buildXml(kind, tin, branch) {
       <chec:password>anonymous</chec:password>
       <chec:TIN>${t}</chec:TIN>
     </chec:ServiceTIN>
+  </soap:Body>
+</soap:Envelope>`;
+  if (kind === "branches") return `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:vat="https://rdws.rd.go.th/serviceRD3/vatserviceRD3">
+  <soap:Header/>
+  <soap:Body>
+    <vat:ServiceArr>
+      <vat:username>anonymous</vat:username>
+      <vat:password>anonymous</vat:password>
+      <vat:TINs>
+        <vat:string>${t}</vat:string>
+      </vat:TINs>
+    </vat:ServiceArr>
   </soap:Body>
 </soap:Envelope>`;
   return `<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:vat="https://rdws.rd.go.th/serviceRD3/vatserviceRD3">
@@ -213,8 +248,13 @@ function buildXml(kind, tin, branch) {
 }
 
 function renderRequest() {
-  $("endpoint").textContent = "POST " + ENDPOINTS[svc()];
+  const isDbd = svc() === "dbd";
+  $("endpoint").textContent = isDbd ? "GET " + ENDPOINTS.dbd + (digits($("tin").value) || "0000000000000") : "POST " + ENDPOINTS[svc()];
   $("xml").textContent = buildXml(svc(), digits($("tin").value), branchVal());
+  $("xml").hidden = $("copyXml").hidden = $("rdNote").hidden = isDbd;
+  $("dbdNote").hidden = !isDbd;
+  $("reqTitle").textContent = isDbd ? "Request sent to DBD" : "Request sent to RD";
+  if ($("run").tagName === "BUTTON") $("run").textContent = isDbd ? "Check with DBD" : "Check with RD"; // the artifact has a link here
   $("branchRow").hidden = svc() !== "vat";
 }
 
@@ -226,6 +266,7 @@ function renderChip() {
 }
 
 function curlText() {
+  if (svc() === "dbd") return `curl -s '${ENDPOINTS.dbd}${digits($("tin").value) || "0000000000000"}'`;
   return `curl -s -X POST '${ENDPOINTS[svc()]}' \\\n  -H 'Content-Type: application/soap+xml; charset=utf-8' \\\n  --data '${buildXml(svc(), digits($("tin").value), branchVal())}'`;
 }
 async function copy(text) {
@@ -237,13 +278,18 @@ async function copy(text) {
 }
 
 /* ---- reply parsing ---- */
-function fieldValues(doc, name) { // every <name><anyType>value</anyType>…</name>, in order
-  const out = [];
-  doc.querySelectorAll("*").forEach(el => {
-    if (el.localName !== name) return;
+const VAT_FIELDS = ["vNID","vtitleName","vName","vSurname","vBranchTitleName","vBranchName","vBranchNumber","vBuildingName","vFloorNumber","vVillageName","vRoomNumber",
+  "vHouseNumber","vMooNumber","vSoiName","vStreetName","vThambol","vAmphur","vProvince","vPostCode","vBusinessFirstDate","vmsgerr"];
+// One pass over the reply: every <name><anyType>value</anyType>…</name>, in order, for the wanted names.
+// A list reply (ServiceArr) holds one <anyType> per row inside each field.
+function fieldsOf(doc, names) {
+  const want = new Set(names), out = {};
+  names.forEach(n => out[n] = []);
+  for (const el of doc.getElementsByTagName("*")) {
+    if (!want.has(el.localName)) continue;
     const kids = [...el.children].filter(k => k.localName === "anyType");
-    if (!kids.length) out.push(""); else kids.forEach(k => out.push((k.textContent || "").trim()));
-  });
+    if (!kids.length) out[el.localName].push(""); else kids.forEach(k => out[el.localName].push((k.textContent || "").trim()));
+  }
   return out;
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -257,25 +303,63 @@ function beDate(s) {
 }
 function plainMsg(s) { return s.replace(/<br\s*\/?>/gi, " ").replace(/&lt;br&gt;/gi, " ").replace(/\s+/g, " ").trim(); }
 
+function parseDbd(text) {
+  let j;
+  try { j = JSON.parse(text); } catch (e) { return { error: "This isn't valid JSON. Paste the full DBD reply." }; }
+  const code = j && j.status && String(j.status.code);
+  if (code === "1004") return { kind: "dbd", rows: [] };
+  if (code !== "1000") return { error: "DBD returned an error: " + esc((j && j.status && j.status.description) || "unknown reply") };
+  const val = v => typeof v === "string" ? v.trim() : "";
+  const rows = (j.data || []).map(d => {
+    const p = d["cd:OrganizationJuristicPerson"] || {};
+    const a = (p["cd:OrganizationJuristicAddress"] || {})["cr:AddressType"] || {};
+    const part = (k, f) => val((a[k] || {})[f]);
+    return {
+      id: val(p["cd:OrganizationJuristicID"]), name: val(p["cd:OrganizationJuristicNameTH"]), nameEn: val(p["cd:OrganizationJuristicNameEN"]),
+      type: val(p["cd:OrganizationJuristicType"]), status: val(p["cd:OrganizationJuristicStatus"]), registered: val(p["cd:OrganizationJuristicRegisterDate"]),
+      capital: val(p["cd:OrganizationJuristicRegisterCapital"]), paidUp: val(p["cd:OrganizationJuristicPaidUpCapital"]),
+      address: addressOf({ vHouseNumber: val(a["cd:AddressNo"]), vBuildingName: val(a["cd:Building"]), vRoomNumber: val(a["cd:RoomNo"]), vFloorNumber: val(a["cd:Floor"]),
+        vVillageName: val(a["cd:Village"]), vMooNumber: val(a["cd:Moo"]), vYaek: val(a["cd:Yaek"]), vTrok: val(a["cd:Trok"]), vSoiName: val(a["cd:Soi"]), vStreetName: val(a["cd:Road"]),
+        vThambol: part("cd:CitySubDivision", "cr:CitySubDivisionTextTH"), vAmphur: part("cd:City", "cr:CityTextTH"), vProvince: part("cd:CountrySubDivision", "cr:CountrySubDivisionTextTH") })
+        || val(a["cd:Address"])
+    };
+  });
+  return { kind: "dbd", rows };
+}
+const ceDate = s => { const m = /^(\d{4})(\d{2})(\d{2})$/.exec(s); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : s; };
+const baht = s => s && isFinite(Number(s)) ? Number(s).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " THB" : "";
+function dbdHtml(rows) {
+  if (!rows.length) return '<div class="verdict"><span class="chip warn">Not found</span><span class="big">No company with this number at DBD</span></div><p class="hint" style="margin:0">DBD holds registered companies and partnerships only, not individuals.</p>';
+  return rows.map(r => {
+    const active = r.status === "ยังดำเนินกิจการอยู่";
+    return `<div class="verdict"><span class="chip ${active ? "ok" : "warn"}">Registered at DBD</span><span class="big">${esc(r.name)}</span></div>` +
+      (active || !r.status ? "" : `<p class="err">Company status: ${esc(r.status)}</p>`) +
+      dl([["Tax ID", r.id ? group(r.id) : "", true], ["English name", r.nameEn], ["Type", r.type], ["Status", r.status], ["Head office address", r.address],
+        ["Registered", ceDate(r.registered)], ["Registered capital", baht(r.capital)], ["Paid-up capital", baht(r.paidUp)]]) +
+      '<p class="hint">Source: DBD open data. It has the head office only, with no postal code, and does not say whether the company is VAT-registered.</p>';
+  }).join("");
+}
+
 function parseReply(text) {
+  if (text.startsWith("{")) return parseDbd(text);
   const doc = new DOMParser().parseFromString(text, "application/xml");
   if (doc.querySelector("parsererror")) return { error: "This isn't valid XML. Paste the full reply, starting at <?xml or <soap:Envelope." };
-  if ([...doc.querySelectorAll("*")].some(e => e.localName === "Fault"))
-    return { error: "The service returned a SOAP fault: " + esc(doc.documentElement.textContent.trim().slice(0, 300)) };
-  const isTin = [...doc.querySelectorAll("*")].some(e => e.localName === "ServiceTINResult" || e.localName === "ServiceTINArrResult");
-  const isVat = [...doc.querySelectorAll("*")].some(e => e.localName === "ServiceResult" || e.localName === "ServiceArrResult") && !isTin;
-  if (!isTin && !isVat) return { error: "No VAT or TIN result found in this reply." };
+  const names = new Set(); // the wrapper elements sit at the top of the reply
+  { let i = 0; for (const e of doc.getElementsByTagName("*")) { names.add(e.localName); if (++i >= 12) break; } }
+  if (names.has("Fault")) return { error: "The service returned a SOAP fault: " + esc(doc.documentElement.textContent.trim().slice(0, 300)) };
+  const isTin = names.has("ServiceTINResult") || names.has("ServiceTINArrResult");
+  const isList = names.has("ServiceArrResult") && !isTin;
+  const isVat = names.has("ServiceResult") && !isTin;
+  if (!isTin && !isVat && !isList) return { error: "No VAT or TIN result found in this reply." };
   if (isTin) {
-    const id = fieldValues(doc, "vID"), ex = fieldValues(doc, "vIsExist"), dg = fieldValues(doc, "vDigitOk"), er = fieldValues(doc, "vMessageErr");
+    const o = fieldsOf(doc, ["vID", "vIsExist", "vDigitOk", "vMessageErr"]), id = o.vID, ex = o.vIsExist, dg = o.vDigitOk, er = o.vMessageErr;
     const n = Math.max(id.length, ex.length, 1);
     return { kind: "tin", rows: Array.from({ length: n }, (_, i) => ({ id: id[i] || "", exists: ex[i] || "", digit: dg[i] || "", msg: er[i] || er[0] || "" })) };
   }
-  const f = {};
-  ["vNID","vtitleName","vName","vSurname","vBranchTitleName","vBranchName","vBranchNumber","vBuildingName","vFloorNumber","vVillageName","vRoomNumber",
-   "vHouseNumber","vMooNumber","vSoiName","vStreetName","vThambol","vAmphur","vProvince","vPostCode","vBusinessFirstDate","vmsgerr"].forEach(k => f[k] = fieldValues(doc, k));
+  const f = fieldsOf(doc, VAT_FIELDS);
   const n = Math.max(f.vNID.length, 1);
   const rows = Array.from({ length: n }, (_, i) => { const r = {}; for (const k in f) r[k] = f[k][i] ?? (k === "vmsgerr" ? f[k][0] : "") ?? ""; return r; });
-  return { kind: "vat", rows };
+  return { kind: isList ? "branches" : "vat", rows };
 }
 
 function addressOf(r) { // Thai address order: 55 อาคาร … ชั้น … ถนน… แขวง… เขต… จังหวัด รหัสไปรษณีย์
@@ -289,6 +373,8 @@ function addressOf(r) { // Thai address order: 55 อาคาร … ชั้�
     spaced("ชั้น", r.vFloorNumber),
     spaced("หมู่บ้าน", r.vVillageName),
     spaced("หมู่", r.vMooNumber),
+    spaced("แยก", r.vYaek),
+    lead("ตรอก", r.vTrok),
     lead("ซอย", r.vSoiName),
     lead("ถนน", r.vStreetName),
     lead(bkk ? "แขวง" : "ตำบล", r.vThambol),
@@ -306,12 +392,18 @@ function setTag() {
 }
 
 function renderResult() {
-  const box = $("result"), text = $("reply").value.trim();
+  const box = $("result"), text = replyText();
   setTag();
   if (!text) { box.innerHTML = '<p class="hint" style="margin:0">Type a Tax ID and press Check with RD.</p>'; return; }
   const res = parseReply(text);
   if (res.error) { box.innerHTML = `<p class="err" style="margin:0">${res.error}</p>`; return; }
   const typed = digits($("tin").value);
+  if (res.kind === "branches") { renderBranches(box, res.rows, typed); return; }
+  if (res.kind === "dbd") {
+    const other = source === "pasted" && typed.length === 13 && res.rows.length && typed !== res.rows[0].id;
+    box.innerHTML = dbdHtml(res.rows) + (other ? `<p class="err">This reply is for ${esc(group(res.rows[0].id))}, not the number typed above.</p>` : "");
+    return;
+  }
   let html = '<div class="rows">';
   if (res.kind === "vat") {
     res.rows.forEach(r => {
@@ -336,7 +428,7 @@ function renderResult() {
       } else {
         const wantedBranch = source === "live" && askedBranch ? String(askedBranch).padStart(5, "0") : "";
         html += `<div class="verdict"><span class="chip warn">Not found</span><span class="big">${wantedBranch ? "No branch " + wantedBranch + " for this Tax ID" : "Not VAT-registered, or the number is wrong"}</span></div>`;
-        html += `<p class="hint" style="margin:0">The service answers with success and empty fields${msg ? ": " + esc(msg) : ""}. Recheck the number; if it is right, this business is not a VAT registrant, so it is not a Company for the Tax Invoice setting.</p>`;
+        html += `<p class="hint" style="margin:0">The service answers with success and empty fields${msg ? ": " + esc(msg) : ""}. Recheck the number; if it is right, this business is not a VAT registrant.</p>`;
       }
       html += "</section>";
     });
@@ -350,9 +442,49 @@ function renderResult() {
       html += "</section>";
     });
   }
+  if (dbdAfter && source === "live") html += `<section>${dbdAfter}</section>`;
   html += "</div>";
   html += '<p class="note">A result is true on the day of the check. A VAT registration can lapse later, and the service has no stated uptime, so do not block anything on a failed call.</p>';
   box.innerHTML = html;
+}
+
+const SHOW = 100; // rows drawn at a time; a chain can have 16,000+
+function renderBranches(box, rows, typed) {
+  rows = rows.filter(r => r.vNID);
+  if (!rows.length) {
+    box.innerHTML = '<div class="verdict"><span class="chip warn">Not found</span><span class="big">Not VAT-registered, or the number is wrong</span></div><p class="hint" style="margin:0">RD answers with an empty list for an unknown Tax ID.</p>';
+    return;
+  }
+  branchRows = rows.map(r => ({ ...r, no: Number(r.vBranchNumber) || 0 })).sort((a, b) => a.no - b.no);
+  const head = branchRows.find(r => r.no === 0) || branchRows[0];
+  const fullName = [head.vtitleName, head.vName, head.vSurname].filter(real).join(" ");
+  let html = `<div class="verdict"><span class="chip ok">VAT-registered</span><span class="big">${esc(fullName)}</span></div>`;
+  html += dl([["Tax ID", group(head.vNID), true], ["Branches", branchRows.length.toLocaleString() + (branchRows.some(r => r.no === 0) ? " including the head office" : " (no head office row)")]]);
+  if (source === "pasted" && typed.length === 13 && typed !== head.vNID) html += `<p class="err">This reply is for ${esc(group(head.vNID))}, not the number typed above.</p>`;
+  html += '<div class="brtools"><input type="text" id="brFilter" autocomplete="off" placeholder="Filter by branch number, province, district or street"><span class="msg" id="brCount"></span></div><div class="brlist" id="brList"></div><div class="actions"><button class="btn" id="brMore" type="button" hidden></button><button class="btn" id="brCsv" type="button">Download CSV</button></div>';
+  html += '<p class="note">A result is true on the day of the check. RD gives no separate branch name: branch rows carry the company name.</p>';
+  box.innerHTML = html;
+  let shown = SHOW, shownFilter = null;
+  const draw = () => {
+    const q = $("brFilter").value.trim().toLowerCase();
+    const list = q ? branchRows.filter(r => (String(r.no).padStart(5, "0") + " " + addressOf(r)).toLowerCase().includes(q)) : branchRows;
+    if (q !== shownFilter) { shown = SHOW; shownFilter = q; }
+    $("brList").innerHTML = list.slice(0, shown).map(r => `<div><span class="no">${String(r.no).padStart(5, "0")}${r.no === 0 ? "<br><small>สำนักงานใหญ่</small>" : ""}</span><span class="ad">${esc(addressOf(r))}</span></div>`).join("");
+    $("brCount").textContent = (q ? list.length.toLocaleString() + " match" + (list.length === 1 ? "" : "es") + ", " : "") + "showing " + Math.min(shown, list.length).toLocaleString() + " of " + list.length.toLocaleString();
+    $("brMore").hidden = list.length <= shown;
+    $("brMore").textContent = "Show " + Math.min(SHOW, list.length - shown).toLocaleString() + " more";
+    $("brMore").onclick = () => { shown += SHOW; draw(); };
+    box._list = list;
+  };
+  $("brFilter").addEventListener("input", draw);
+  $("brCsv").addEventListener("click", () => {
+    const list = box._list || branchRows, q = c => '"' + String(c).replace(/"/g, '""') + '"';
+    const csv = "\uFEFFtax_id,branch_number,name,address\n" + list.map(r => [r.vNID, String(r.no).padStart(5, "0"), [r.vtitleName, r.vName].filter(real).join(" "), addressOf(r)].map(q).join(",")).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = "branches-" + head.vNID + ".csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  draw();
 }
 
 /* ---- examples (replies captured from the live service on 22 Oct 2026) ---- */
@@ -377,22 +509,60 @@ const EX = {
   tin: HEAD + '<ServiceTINResponse xmlns="https://rdws.rd.go.th/serviceRD3/checktinpinservice"><ServiceTINResult><vMessageErr />' +
     s("vID","0107553000182") + s("vDigitOk","True") + s("vIsExist","Yes") + "</ServiceTINResult></ServiceTINResponse>" + T
 };
-function loadExample(key) { $("reply").value = EX[key]; source = "example"; renderResult(); }
+const col = (n, vals, type = "string") => `<${n}>` + vals.map(v => `<anyType xsi:type="xsd:${type}">${v}</anyType>`).join("") + `</${n}>`;
+EX.list = HEAD + '<ServiceArrResponse xmlns="https://rdws.rd.go.th/serviceRD3/vatserviceRD3"><ServiceArrResult>' +
+  col("vNID", ["0107542000011", "0107542000011", "0107542000011"]) + col("vtitleName", ["บริษัท", "บริษัท", "บริษัท"]) + col("vName", ["ซีพี ออลล์ จำกัด (มหาชน)", "ซีพี ออลล์ จำกัด (มหาชน)", "ซีพี ออลล์ จำกัด (มหาชน)"]) +
+  col("vSurname", ["-", "-", "-"]) + col("vBranchNumber", [0, 1, 10], "int") + col("vBuildingName", ["-", "พัฒน์พงศ์", "-"]) + col("vFloorNumber", ["-", "-", "-"]) + col("vVillageName", ["-", "-", "-"]) +
+  col("vRoomNumber", ["-", "-", "-"]) + col("vHouseNumber", ["313", "1", "1001"]) + col("vMooNumber", ["-", "-", "-"]) + col("vSoiName", ["-", "-", "-"]) + col("vStreetName", ["สีลม", "พัฒน์พงศ์ 1-2", "ลาดพร้าว"]) +
+  col("vThambol", ["สุริยวงศ์", "สุริยวงศ์", "จอมพล"]) + col("vAmphur", ["บางรัก", "บางรัก", "จตุจักร"]) + col("vProvince", ["กรุงเทพมหานคร", "กรุงเทพมหานคร", "กรุงเทพมหานคร"]) +
+  col("vPostCode", ["10500", "10500", "10900"]) + "<vmsgerr />" + "</ServiceArrResult></ServiceArrResponse>" + T;
+EX.dbd = JSON.stringify({ status: { code: "1000", description: "Success" }, data: [{ "cd:OrganizationJuristicPerson": {
+  "cd:OrganizationJuristicID": "0107553000182", "cd:OrganizationJuristicNameTH": "บริษัท สกาย ไอซีที จำกัด (มหาชน)", "cd:OrganizationJuristicNameEN": "SKY ICT PUBLIC COMPANY LIMITED",
+  "cd:OrganizationJuristicType": "บริษัทมหาชนจำกัด", "cd:OrganizationJuristicRegisterDate": "20101209", "cd:OrganizationJuristicStatus": "ยังดำเนินกิจการอยู่",
+  "cd:OrganizationJuristicRegisterCapital": "358639952.0", "cd:OrganizationJuristicPaidUpCapital": "358639952.00",
+  "cd:OrganizationJuristicAddress": { "cr:AddressType": { "cd:AddressNo": "55", "cd:Building": "เอ.เอ.แคปปิตอล รัชดา", "cd:Floor": "6-7", "cd:Road": "รัชดาภิเษก",
+    "cd:CitySubDivision": { "cr:CitySubDivisionTextTH": "ดินแดง" }, "cd:City": { "cr:CityTextTH": "เขตดินแดง" }, "cd:CountrySubDivision": { "cr:CountrySubDivisionTextTH": "กรุงเทพมหานคร" } } } } }] }, null, 1);
+function loadExample(key) { dbdAfter = ""; bigReply = ""; $("reply").value = EX[key]; source = "example"; renderResult(); }
 
 /* ---- the check ---- */
+// DBD's open API allows browser calls, so it needs no relay. It can be slow.
+async function fetchDbd(d) {
+  let r;
+  try { r = await fetch(ENDPOINTS.dbd + d, { signal: AbortSignal.timeout(45000) }); }
+  catch (e) { throw new Error("DBD isn't responding. Try again later."); }
+  if (!r.ok) throw new Error("DBD refused the request (HTTP " + r.status + "). Try again later.");
+  return r.text();
+}
+// The VAT Service knows registrants only, so ask DBD about a number it does not find.
+async function askDbdAfter(d) {
+  const reply = replyText(), res = parseReply(reply);
+  if (res.kind !== "vat" || res.rows.some(r => r.vNID)) return;
+  const current = () => source === "live" && replyText() === reply && digits($("tin").value) === d;
+  const show = html => { if (current()) { dbdAfter = html; renderResult(); } };
+  show('<p class="hint" style="margin:0">Asking DBD whether it is a registered company…</p>');
+  try {
+    const out = parseDbd(await fetchDbd(d));
+    show(out.error ? `<p class="err">${out.error}</p>` : dbdHtml(out.rows));
+  } catch (e) { show(`<p class="err">${esc(e.message)}</p>`); }
+}
 async function runCheck() {
   const d = digits($("tin").value), msg = $("runMsg"), btn = $("run");
   if (d.length !== 13) { msg.textContent = "Enter all 13 digits first."; return; }
   if (!checkDigitOk(d)) { msg.textContent = "The check digit is wrong, so RD would not find this number. Recheck it."; return; }
-  btn.disabled = true; msg.textContent = "Asking the Revenue Department…";
+  const kind = svc(), b = branchVal();
+  btn.disabled = true; msg.textContent = kind === "branches" ? "Asking the Revenue Department. A big chain can take 20 seconds or more…" : kind === "dbd" ? "Asking DBD…" : "Asking the Revenue Department…";
   try {
-    const b = branchVal();
-    const r = await fetch(`${API_BASE}/api/check?svc=${svc()}&tin=${d}${b ? "&branch=" + b : ""}`);
-    const body = await r.text();
-    if (r.status === 429) throw new Error("Too many checks at once. Wait a second and try again.");
-    if (!r.ok) { let m = body; try { m = JSON.parse(body).error; } catch (e) {} throw new Error(m); }
-    askedBranch = b; $("reply").value = body; source = "live"; renderResult();
+    let body;
+    if (kind === "dbd") body = await fetchDbd(d);
+    else {
+      const r = await fetch(`${API_BASE}/api/check?svc=${kind}&tin=${d}${b ? "&branch=" + b : ""}`);
+      body = await r.text();
+      if (r.status === 429) throw new Error("Too many checks at once. Wait a second and try again.");
+      if (!r.ok) { let m = body; try { m = JSON.parse(body).error; } catch (e) {} throw new Error(m); }
+    }
+    askedBranch = b; dbdAfter = ""; setReply(body.trim()); source = "live"; renderResult();
     msg.textContent = "Checked " + new Date().toLocaleTimeString();
+    if (kind === "vat") askDbdAfter(d);
   } catch (e) {
     msg.textContent = (e instanceof TypeError ? (API_BASE ? "Could not reach the checking service. Try again in a moment. " : "Could not reach the relay. Is relay.mjs running? ") : "") + (e.message || "");
   } finally { btn.disabled = false; }
@@ -402,12 +572,12 @@ async function runCheck() {
 $("tin").addEventListener("input", e => {
   e.target.value = group(digits(e.target.value));
   renderChip(); renderRequest();
-  if (source !== "pasted") { $("reply").value = ""; $("runMsg").textContent = ""; renderResult(); } // the old result is for another number
+  if (source !== "pasted") { bigReply = ""; $("reply").value = ""; $("runMsg").textContent = ""; renderResult(); } // the old result is for another number
 });
 $("branch").addEventListener("input", e => {
   e.target.value = e.target.value.replace(/\D/g, "").slice(0, 5);
   renderRequest();
-  if (source !== "pasted") { $("reply").value = ""; $("runMsg").textContent = ""; renderResult(); }
+  if (source !== "pasted") { bigReply = ""; $("reply").value = ""; $("runMsg").textContent = ""; renderResult(); }
 });
 $("tin").addEventListener("keydown", e => { if (e.key === "Enter") runCheck(); });
 $("branch").addEventListener("keydown", e => { if (e.key === "Enter") runCheck(); });
@@ -415,12 +585,14 @@ document.querySelectorAll('input[name="svc"]').forEach(r => r.addEventListener("
 $("run").addEventListener("click", runCheck);
 $("copyCurl").addEventListener("click", () => copy(curlText()));
 $("copyXml").addEventListener("click", () => copy(buildXml(svc(), digits($("tin").value), branchVal())));
-$("reply").addEventListener("input", () => { source = "pasted"; renderResult(); });
+$("reply").addEventListener("input", () => { bigReply = ""; source = "pasted"; renderResult(); });
 $("exVat").addEventListener("click", () => loadExample("vat"));
 $("exBranch").addEventListener("click", () => loadExample("branch"));
 $("exNone").addEventListener("click", () => loadExample("none"));
 $("exTin").addEventListener("click", () => loadExample("tin"));
-$("clear").addEventListener("click", () => { $("reply").value = ""; source = "pasted"; renderResult(); });
+$("exList").addEventListener("click", () => loadExample("list"));
+$("exDbd").addEventListener("click", () => loadExample("dbd"));
+$("clear").addEventListener("click", () => { bigReply = ""; $("reply").value = ""; source = "pasted"; renderResult(); });
 
 $("adv").addEventListener("change", e => {
   $("advBox").hidden = !e.target.checked;

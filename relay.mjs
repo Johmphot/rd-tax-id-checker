@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Local relay for the RD Tax ID Checker. No dependencies, Node 18+.
 //   node relay.mjs            then open http://127.0.0.1:8787
-// Serves index.html and forwards GET /api/check?svc=vat|tin&tin=<13 digits>
+// Serves index.html and forwards GET /api/check?svc=vat|tin|branches&tin=<13 digits>
 // to the Revenue Department's public SOAP services (anonymous login), returning the raw XML reply.
 // Listens on 127.0.0.1 only. Nothing is stored or logged beyond the status line.
 import http from "node:http";
@@ -19,6 +19,11 @@ const SERVICES = {
   vat: {
     url: `${BASE}/vatserviceRD3.asmx`,
     body: (tin, branch = 0) => `<soap:Envelope ${SOAP} xmlns:vat="${BASE}/vatserviceRD3"><soap:Header/><soap:Body><vat:Service><vat:username>anonymous</vat:username><vat:password>anonymous</vat:password><vat:TIN>${tin}</vat:TIN><vat:Name></vat:Name><vat:ProvinceCode>0</vat:ProvinceCode><vat:BranchNumber>${branch}</vat:BranchNumber><vat:AmphurCode>0</vat:AmphurCode></vat:Service></soap:Body></soap:Envelope>`
+  },
+  branches: {
+    url: `${BASE}/vatserviceRD3.asmx`,
+    timeout: 90000, // a chain such as CP ALL returns ~16,000 rows (~19 MB) and can take 20 s or more
+    body: tin => `<soap:Envelope ${SOAP} xmlns:vat="${BASE}/vatserviceRD3"><soap:Header/><soap:Body><vat:ServiceArr><vat:username>anonymous</vat:username><vat:password>anonymous</vat:password><vat:TINs><vat:string>${tin}</vat:string></vat:TINs></vat:ServiceArr></soap:Body></soap:Envelope>`
   },
   tin: {
     url: `${BASE}/checktinpinservice.asmx`,
@@ -55,7 +60,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/api/check") {
     const svc = SERVICES[url.searchParams.get("svc")];
     const tin = url.searchParams.get("tin") || "";
-    if (!svc) return send(res, 400, "application/json", JSON.stringify({ error: "svc must be vat or tin" }));
+    if (!svc) return send(res, 400, "application/json", JSON.stringify({ error: "svc must be vat, tin or branches" }));
     if (!/^\d{13}$/.test(tin)) return send(res, 400, "application/json", JSON.stringify({ error: "tin must be exactly 13 digits" }));
     const branchParam = url.searchParams.get("branch");
     if (branchParam !== null && !/^\d{1,5}$/.test(branchParam)) return send(res, 400, "application/json", JSON.stringify({ error: "branch must be 1 to 5 digits" }));
@@ -65,7 +70,7 @@ const server = http.createServer(async (req, res) => {
         method: "POST",
         headers: { "Content-Type": "application/soap+xml; charset=utf-8" },
         body: svc.body(tin, branchParam === null ? 0 : Number(branchParam)),
-        signal: AbortSignal.timeout(20000)
+        signal: AbortSignal.timeout(svc.timeout || 20000)
       });
       const xml = await r.text();
       console.log(`${new Date().toISOString()} ${url.searchParams.get("svc")} -> ${r.status}`);
